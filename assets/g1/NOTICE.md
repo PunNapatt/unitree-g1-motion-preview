@@ -1,0 +1,5 @@
+# G1 23-DoF development scene
+
+This development fixture was derived from the team's local MJLab scene export. Its source metadata identifies [Unitree RL MJLab](https://github.com/unitreerobotics/unitree_rl_mjlab) revision `f954f6e` on MJLab 1.6.0. The project and MJLab configuration use Apache-2.0. The referenced G1 model geometry comes from Unitree Robotics. See the [Unitree third-party license notices](https://github.com/unitreerobotics/unitree_rl_mjlab/tree/main/doc/license) and the [Unitree G1 model license in MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie/blob/main/unitree_g1/LICENSE).
+
+This derivative fixes waist roll/pitch and both wrist pitch/yaw joints, uses direct torque actuators with the source force limits, and drops unused sensors and keyframes to run with MuJoCo 3.3.7. The bundled scene, collision parameters, servo interface and evaluation thresholds are for development testing. Competition files and actuator/observation definitions must be obtained from the organizer.

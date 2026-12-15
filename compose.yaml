@@ -1,0 +1,18 @@
+services:
+  preview:
+    build:
+      context: .
+      args:
+        APP_UID: ${APP_UID:-1000}
+        APP_GID: ${APP_GID:-1000}
+    ports:
+      - "127.0.0.1:${PREVIEW_PORT:-8003}:8000"
+    environment:
+      MUJOCO_GL: ${MUJOCO_GL:-egl}
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "/opt/preview/bin/python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 4

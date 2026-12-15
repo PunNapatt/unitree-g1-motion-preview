@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>G1 Motion Preview</title>
+  <style>
+    body{margin:0;background:#edf3ef;color:#182b26;font:16px/1.55 system-ui,sans-serif}
+    main{max-width:770px;margin:clamp(1rem,6vw,5rem) auto;padding:0 1rem}
+    h1{font-size:clamp(2rem,5vw,3.5rem);line-height:1.1;letter-spacing:-.04em;margin:0 0 1rem}
+    section{margin-top:1.7rem;background:#fff;padding:clamp(1rem,4vw,2rem);border:1px solid #cbd8ce;border-radius:16px}
+    label{display:block;font-weight:650;margin-bottom:.5rem}
+    input{display:block;width:100%;max-width:100%;margin-bottom:1rem}
+    button{background:#126043;color:#fff;border:0;border-radius:8px;padding:.75rem 1.15rem;font:inherit;font-weight:650;cursor:pointer}
+    button:disabled{opacity:.55;cursor:wait}
+    video{width:100%;border-radius:10px;background:#13211c}
+    a{color:#126043}
+    .entry{padding:.75rem 0;border-top:1px solid #cbd8ce}
+    .entry p{margin:0 0 .5rem;overflow-wrap:anywhere}
+    .actions{display:flex;gap:.5rem;flex-wrap:wrap}
+    .actions button{padding:.35rem .7rem}
+    .actions button:last-child{background:#8b342b}
+    progress{width:100%;accent-color:#126043}
+    [hidden]{display:none}
+  </style>
+</head>
+<body>
+<main>
+  <h1>G1 Motion Preview</h1>
+  <p>Upload a Unitree G1 23-DoF reference motion to see how the robot moves.</p>
+  <section aria-label="Upload reference motion">
+    <form id="form">
+      <label for="name">Preview name</label>
+      <input id="name" name="name" type="text" maxlength="120" placeholder="Defaults to the motion filename">
+      <label for="file">Reference motion (.npz or .csv)</label>
+      <input id="file" name="file" type="file" accept=".npz,.csv" required aria-describedby="format">
+      <p id="format">Supports MotionStudio and team MJLab G1 23-DoF NPZ, and team 30-column CSV. Limit: 16 MiB and 120 seconds.</p>
+      <fieldset id="csv-options" hidden>
+        <legend>CSV settings</legend>
+        <label for="csv-profile">Export preset</label>
+        <select id="csv-profile" required disabled>
+          <option value="">Choose the motion exporter</option>
+          <option value="motionstudio">MotionStudio (30 FPS, wxyz)</option>
+          <option value="training">Team training export (50 FPS, xyzw)</option>
+          <option value="custom">Custom</option>
+        </select>
+        <label for="csv-fps">Frames per second</label>
+        <input id="csv-fps" name="csv_fps" type="number" required min="1" max="240" step="any" value="30" disabled>
+        <label for="csv-quaternion">Root quaternion order</label>
+        <select id="csv-quaternion" name="csv_quaternion" disabled>
+          <option value="wxyz">wxyz</option>
+          <option value="xyzw">xyzw</option>
+        </select>
+        <p>Use the frame rate and quaternion order stated by the motion exporter.</p>
+      </fieldset>
+      <button id="submit">Create preview</button>
+    </form>
+    <p id="status" role="status"></p>
+    <progress id="progress" max="100" aria-label="Render progress" hidden></progress>
+    <p id="elapsed" hidden></p>
+    <details id="log-panel" hidden>
+      <summary>Render log</summary>
+      <pre id="log" style="white-space:pre-wrap;max-height:20rem;overflow:auto"></pre>
+    </details>
+  </section>
+  <section id="result" hidden>
+    <h2 id="preview-title">Reference motion preview</h2>
+    <video id="video" controls playsinline preload="metadata"></video>
+    <p id="info"></p>
+    <a id="download" download="g1-preview.mp4">Download MP4</a>
+    <p>This clip plays back the reference poses. Use EvaluationHarness to test policy balance.</p>
+  </section>
+  <section aria-labelledby="history-title">
+    <h2 id="history-title">Preview history</h2>
+    <div id="history-list"></div>
+    <p id="history-status" role="status"></p>
+  </section>
+</main>
+<script>
+  const get = id => document.getElementById(id);
+  async function request(url, options) {
+    const response = await fetch(url, options);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "HTTP " + response.status);
+    return data;
+  }
+
+  const api = "/api/previews";
+  let displayedId;
+
+  function showClip(id, preview) {
+    displayedId = id;
+    get("video").src = get("download").href = api + "/" + id + "/video";
+    get("download").download = preview.name.replace(/[\\/:*?"<>|]/g, "_") + ".mp4";
+    get("preview-title").textContent = preview.name;
+    get("info").textContent = preview.source_frames
+      ? (preview.format ? preview.format + " · " : "") + preview.source_frames + " source frames · " + preview.source_fps + " FPS · " + preview.seconds.toFixed(1) + " seconds"
+      : "";
+    get("result").hidden = false;
+  }
+
+  function showLog(preview) {
+    get("log-panel").hidden = false;
+    const frames = preview.frames_total ? `\nFrames rendered: ${preview.frames_done}/${preview.frames_total}` : "";
+    get("log").textContent = (preview.log || preview.error || "No render log available.") + frames;
+  }
+
+  async function refreshHistory() {
+    try {
+      const records = await request(api);
+      const list = get("history-list");
+      const entries = records.map(record => {
+        const entry = document.createElement("article");
+        entry.className = "entry";
+        const title = document.createElement("p");
+        title.textContent = `${record.name} · ${record.status} · ${new Date(record.created_at).toLocaleString()}`;
+        const actions = document.createElement("div");
+        actions.className = "actions";
+        const pending = ["queued", "running"].includes(record.status);
+        function button(text, action) {
+          const control = document.createElement("button");
+          control.type = "button";
+          control.textContent = text;
+          control.onclick = async () => {
+            get("history-status").textContent = "";
+            control.disabled = true;
+            try { await action(); }
+            catch (error) { get("history-status").textContent = error.message; }
+            finally { control.disabled = false; }
+          };
+          actions.append(control);
+          return control;
+        }
+        const url = api + "/" + record.id;
+        if (!pending) button(record.status === "done" ? "View" : "View log", async () => {
+          if (get("submit").disabled) throw new Error("Wait for the current preview to finish.");
+          const preview = await request(url);
+          showLog(preview);
+          showElapsed(preview.elapsed_s);
+          get("status").textContent = preview.status === "done" ? "Saved preview" : "Preview failed. " + preview.error;
+          get("progress").hidden = true;
+          get("result").hidden = true;
+          displayedId = record.id;
+          if (preview.status === "done") {
+            showClip(record.id, preview);
+            get("result").scrollIntoView();
+          } else {
+            get("log-panel").open = true;
+            get("log-panel").scrollIntoView();
+          }
+        });
+        button("Rename", async () => {
+          const name = prompt("Preview name", record.name);
+          if (name === null) return;
+          const metadata = await request(url, {method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify({name})});
+          if (displayedId === record.id) {
+            get("preview-title").textContent = metadata.name;
+            get("download").download = metadata.name.replace(/[\\/:*?"<>|]/g, "_") + ".mp4";
+          }
+          await refreshHistory();
+        });
+        button("Delete", async () => {
+          if (!confirm(`Delete “${record.name}” and its saved files?`)) return;
+          if (displayedId === record.id) {
+            get("video").removeAttribute("src");
+            get("video").load();
+            get("result").hidden = true;
+            get("log-panel").hidden = true;
+            get("progress").hidden = true;
+            get("status").textContent = "";
+            showElapsed(null);
+            displayedId = undefined;
+          }
+          await request(url, {method:"DELETE"});
+          await refreshHistory();
+        }).disabled = pending;
+        entry.append(title, actions);
+        return entry;
+      });
+      list.replaceChildren(...entries);
+      if (!records.length) list.textContent = "No saved previews.";
+    } catch (error) {
+      get("history-status").textContent = error.message;
+    }
+  }
+
+  function showElapsed(seconds) {
+    get("elapsed").hidden = !Number.isFinite(seconds);
+    if (!Number.isFinite(seconds)) return;
+    const time = Math.floor(seconds);
+    const minutes = Math.floor(time / 60);
+    get("elapsed").textContent = "Generation time: " + (minutes ? minutes + " min " : "") + (time % 60) + " s";
+  }
+
+  get("csv-profile").onchange = () => {
+    const profile = get("csv-profile").value;
+    if (!profile || profile === "custom") return;
+    get("csv-fps").value = profile === "motionstudio" ? 30 : 50;
+    get("csv-quaternion").value = profile === "motionstudio" ? "wxyz" : "xyzw";
+  };
+  for (const field of ["csv-fps", "csv-quaternion"]) {
+    get(field).addEventListener("input", () => { get("csv-profile").value = "custom"; });
+  }
+
+  get("file").onchange = () => {
+    const isCSV = get("file").files.length && /\.csv$/i.test(get("file").files[0].name);
+    get("csv-options").hidden = !isCSV;
+    get("csv-profile").disabled = !isCSV;
+    get("csv-fps").disabled = !isCSV;
+    get("csv-quaternion").disabled = !isCSV;
+    if (isCSV) {
+      get("csv-profile").value = get("file").files[0].name.toLowerCase() === "motion_g1_23dof.csv"
+        ? "motionstudio" : "";
+      get("csv-profile").onchange();
+    }
+  };
+
+  get("form").onsubmit = async event => {
+    event.preventDefault();
+    get("submit").disabled = true;
+    get("result").hidden = true;
+    displayedId = undefined;
+    get("progress").hidden = true;
+    get("progress").removeAttribute("value");
+    showElapsed(null);
+    get("log-panel").hidden = false;
+    get("log").textContent = "Uploading…";
+    get("status").textContent = "Uploading…";
+    try {
+      const job = await request("/api/previews", {method:"POST", body:new FormData(get("form"))});
+      const url = api + "/" + job.id;
+      refreshHistory();
+      while (true) {
+        const preview = await request(url);
+        showElapsed(preview.elapsed_s);
+        showLog(preview);
+        if (preview.status === "failed") throw new Error(preview.error);
+        if (preview.status === "done") {
+          showClip(job.id, preview);
+          get("progress").hidden = false;
+          get("progress").value = 100;
+          get("status").textContent = "Preview ready · 100%";
+          break;
+        }
+        get("progress").hidden = preview.status === "queued";
+        if (preview.frames_total) {
+          const percent = Math.min(99, Math.floor(100 * preview.frames_done / preview.frames_total));
+          get("progress").value = percent;
+          get("status").textContent = preview.frames_done === preview.frames_total ? "Finishing MP4…"
+            : `Rendering preview · ${percent}% (${preview.frames_done}/${preview.frames_total} frames)`;
+        } else {
+          get("progress").removeAttribute("value");
+          get("status").textContent = preview.status === "queued" ? "Waiting in queue…" : "Starting renderer…";
+        }
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+    } catch (error) {
+      get("progress").hidden = true;
+      get("status").textContent = "Preview failed. " + error.message;
+      get("log-panel").open = true;
+      get("log").textContent += "\n" + error.message;
+    } finally {
+      get("submit").disabled = false;
+      refreshHistory();
+    }
+  };
+  refreshHistory();
+</script>
+</body>
+</html>
