@@ -8,7 +8,7 @@ from zipfile import BadZipFile, ZipFile
 
 import numpy as np
 
-SCENE = Path(__file__).resolve().parent / "assets/g1/scene.xml"
+SCENE = Path(__file__).resolve().parents[1] / "assets/g1/scene.xml"
 FIELDS = {"joint_names", "joint_pos", "root_pos", "root_quat", "fps"}
 MAX_BYTES = 16 * 1024 * 1024
 MAX_SECONDS = 120

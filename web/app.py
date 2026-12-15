@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from preview import MAX_BYTES
 
 ROOT = Path(__file__).resolve().parent
-DATA = Path(os.environ.get("PREVIEW_DATA", str(ROOT / "data"))).resolve()
+DATA = Path(os.environ.get("PREVIEW_DATA", str(ROOT.parent / "data"))).resolve()
 DATA.mkdir(parents=True, exist_ok=True)
 app = FastAPI(title="G1 Motion Preview")
 worker = ThreadPoolExecutor(max_workers=1)

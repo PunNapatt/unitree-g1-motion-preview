@@ -34,9 +34,10 @@ Uploads are limited to 16 MiB and 120 seconds. NPZ loading disables pickle. The 
 
 | Path | Purpose |
 | --- | --- |
-| `app.py` | Upload API, job queue, history, log, and MP4 delivery |
-| `preview.py` | Validate reference frames, map joints, and render offscreen playback |
-| `index.html` | Upload form, progress, video player, and history |
+| `web/app.py` | Upload API, job queue, history, log, and MP4 delivery |
+| `web/preview.py` | Validate reference frames, map joints, and render offscreen playback |
+| `web/index.html` | Upload form, progress, video player, and history |
+| `web/requirements.txt` | Pinned Python dependencies |
 | `assets/g1/` | Bundled G1 development scene, meshes, layout metadata, and license notices |
 | `Dockerfile`, `compose.yaml`, `start.sh` | Build and start the local web service |
 
